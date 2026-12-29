@@ -2,44 +2,48 @@ using RDR2.Native;
 
 namespace HonorConfirm
 {
-    /// <summary>The accept and reject buttons, as RDR2's own prompts: same icon, same filling ring, bottom right.</summary>
+    /// <summary>
+    /// The accept and reject buttons, as RDR2's own prompts: same icon, same filling ring, bottom right. One button for both
+    /// answers gets a single prompt, because two on the same input could push each other away.
+    /// </summary>
     public unsafe sealed class GamePrompts
     {
         private const int NoGroupRequired = 18; // the attribute the game sets on its own prompts
         private const int HighPriority = 2;
 
         private readonly GameText text;
-        private readonly AnswerButton accept, reject;
         private readonly int holdMs;
-        private int acceptPrompt, rejectPrompt;
+        private AnswerButton accept, reject;
+        private int acceptPrompt, rejectPrompt; // the same one when there's a single button
         private bool exist, enabled;
 
-        public GamePrompts(GameText text, AnswerButton accept, AnswerButton reject, int holdMs)
+        public GamePrompts(GameText text, int holdMs)
         {
             this.text = text;
-            this.accept = accept;
-            this.reject = reject;
             this.holdMs = holdMs;
         }
 
         /// <summary>Whether the game is really showing them. It can hold prompts back, e.g. during some scenes.</summary>
         public bool Active { get { return exist && HUD._UI_PROMPT_IS_ACTIVE(acceptPrompt) && HUD._UI_PROMPT_IS_ACTIVE(rejectPrompt); } }
-        public bool AcceptCompleted { get { return enabled && HUD._UI_PROMPT_HAS_HOLD_MODE_COMPLETED(acceptPrompt); } }
+        public bool AcceptCompleted { get { return enabled && acceptPrompt != rejectPrompt && HUD._UI_PROMPT_HAS_HOLD_MODE_COMPLETED(acceptPrompt); } }
         public bool RejectCompleted { get { return enabled && HUD._UI_PROMPT_HAS_HOLD_MODE_COMPLETED(rejectPrompt); } }
 
         /// <summary>Shows the prompts. Disabled ones are greyed out and start over once enabled.</summary>
-        public void Show(bool enable)
+        public void Show(AnswerButton acceptWith, AnswerButton rejectWith, bool enable)
         {
+            if (acceptWith != accept || rejectWith != reject) Remove(); // switched between keyboard and controller
             if (!exist)
             {
-                acceptPrompt = Create(accept, "Terima");
-                rejectPrompt = Create(reject, "Tolak");
+                accept = acceptWith;
+                reject = rejectWith;
+                rejectPrompt = Create(reject, accept == reject ? "Ketuk: terima / Tahan: tolak" : "Tolak");
+                acceptPrompt = accept == reject ? rejectPrompt : Create(accept, "Terima");
                 exist = true;
                 enabled = !enable;
             }
             if (enabled == enable) return;
             enabled = enable;
-            foreach (int prompt in new[] { acceptPrompt, rejectPrompt })
+            foreach (int prompt in All)
             {
                 if (enable) HUD._UI_PROMPT_RESTART_MODES(prompt);
                 HUD._UI_PROMPT_SET_ENABLED(prompt, enable);
@@ -51,9 +55,11 @@ namespace HonorConfirm
             if (!exist) return;
             exist = false;
             enabled = false;
-            foreach (int prompt in new[] { acceptPrompt, rejectPrompt })
+            foreach (int prompt in All)
                 if (HUD._UI_PROMPT_IS_VALID(prompt)) HUD._UI_PROMPT_DELETE(prompt);
         }
+
+        private int[] All { get { return acceptPrompt == rejectPrompt ? new[] { rejectPrompt } : new[] { acceptPrompt, rejectPrompt }; } }
 
         private int Create(AnswerButton button, string label)
         {

@@ -55,11 +55,13 @@ To uninstall, delete the `HonorConfirm.*` files from `scripts`.
 
 | Action | Keyboard | Controller |
 |---|---|---|
-| Accept | Hold <kbd>→</kbd> | Hold D-pad right |
-| Reject | Hold <kbd>←</kbd> | Hold D-pad left |
+| Accept | Tap <kbd>V</kbd> | Tap View (Back) |
+| Reject | Hold <kbd>V</kbd> | Hold View (Back) |
 | Do nothing | Accepted after 5 seconds | Same |
 
-The countdown pauses while a button is held.
+The countdown pauses while a button is held. This is the camera button; it doesn't change the view while a question is up.
+
+v2.0.0-beta.1 still uses the right arrow or D-pad right to accept and left to reject, both held.
 
 ## Settings
 
@@ -71,8 +73,8 @@ Edit `scripts\HonorConfirm.ini`, then restart the game or press <kbd>Insert</kbd
 | `BadMultiplier` | `0.5` | Bad honor multiplier, 0–100 |
 | `ConfirmSeconds` | `5` | Time to answer in seconds, 0.5–60 |
 | `OnTimeout` | `Accept` | When time runs out: `Accept` or `Reject` |
-| `AcceptKey` / `RejectKey` | `Right` / `Left` | `Right`, `Left`, `Up`, `Down`, `PageUp`, `PageDown`, `Enter` or `Delete` |
-| `HoldSeconds` | `0.4` | How long to hold, 0.1–3 seconds |
+| `AcceptKey` / `RejectKey` | `V` / `V` | Keyboard only: `V`, `Right`, `Left`, `Up`, `Down`, `PageUp`, `PageDown`, `Enter` or `Delete`. The same key for both means tap to accept, hold to reject; with two keys, both are held |
+| `HoldSeconds` | `0.4` | How long to hold, 0.3–3 seconds |
 | `Controller` | `1` | `0` turns controller answers off |
 | `Sounds` | `1` | Sound effects |
 | `GameFonts` | `1` | RDR2's own fonts |

@@ -154,13 +154,15 @@ static class EngineTests
         var c = Config.Load(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "HonorConfirm.ini"));
         Is("ini tanpa peringatan", string.Join("|", c.Warnings.ToArray()), "");
         Is("ini baik (locale Indonesia)", c.Engine.GoodMultiplier, 2.0); Is("ini buruk", c.Engine.BadMultiplier, 0.5);
-        Is("ini 5 detik", c.Engine.ConfirmMs, 5000); Is("ini terima", c.AcceptButton, AnswerButton.Right); Is("ini tolak", c.RejectButton, AnswerButton.Left);
+        Is("ini 5 detik", c.Engine.ConfirmMs, 5000); Is("ini terima", c.AcceptButton, AnswerButton.Camera); Is("ini tolak", c.RejectButton, AnswerButton.Camera);
         Is("ini tahan", c.HoldMs, 400); Is("ini suara", c.Sounds, true); Is("ini font", c.GameFonts, true);
         c = new Config(); c.Parse(new[] { "BadMultiplier=0,25", "AcceptKey=5", "GoodMultiplier=abc", "RejectKey=Right" });
         Is("koma diterima", c.Engine.BadMultiplier, 0.25); Is("nilai rusak diabaikan", c.Engine.GoodMultiplier, 2.0);
-        Is("tombol kembar dikembalikan", c.RejectButton, AnswerButton.Left);
+        Is("tombol beda tetap bisa", c.RejectButton, AnswerButton.Right);
         c = new Config(); c.Parse(new[] { "AcceptKey=F5", "RejectKey=F6" });
-        Is("ini v1 (F5/F6) ditolak dengan peringatan", c.Warnings.Count, 2); Is("lalu pakai panah", c.AcceptButton, AnswerButton.Right);
+        Is("ini v1 (F5/F6) ditolak dengan peringatan", c.Warnings.Count, 2); Is("lalu pakai tombol kamera", c.AcceptButton, AnswerButton.Camera);
+        c = new Config(); c.Parse(new[] { "HoldSeconds=0.1" }); Is("ketuk selesai sebelum tahan", c.HoldMs > HoldInput.TapMs, true);
+        Is("input kamera", AnswerButton.Find("V").Input, 0xE72B43F4u);
         c = new Config(); c.Parse(new[] { "AcceptKey=pagedown", "RejectKey=PageUp" });
         Is("tombol lain", c.AcceptButton.Input, 0x3C3DD371u); Is("Page Up", c.RejectButton.Input, 0x446258B6u);
         Is("input panah kanan", AnswerButton.Right.Input, 0xDEB34313u); Is("input panah kiri", AnswerButton.Left.Input, 0xA65EBAB4u);
@@ -177,6 +179,14 @@ static class EngineTests
         h.Update(false, false, 0); h.Update(true, false, 10); h.Update(false, true, 300);
         Is("ganti tombol mulai dari nol", h.Update(false, true, 500), null); Is("tolak", h.Update(false, true, 700), Decision.Rejected);
         h.Update(false, false, 800); h.Update(true, true, 900); Is("dua-duanya tidak menjawab", h.Update(true, true, 2000), null); Is("bukan menahan", h.Holding, false);
+
+        // One button: a tap accepts on release, a hold rejects, anything between is no answer.
+        h.Reset(); Is("satu tombol: sudah ditekan sejak awal", h.Update(true, t0), null); Is("dilepas bukan ketukan", h.Update(false, unchecked(t0 + 50)), null);
+        h.Update(true, unchecked(t0 + 100)); Is("ditahan: hitungan berhenti", h.Holding, true);
+        Is("ketuk: terima", h.Update(false, unchecked(t0 + 200)), Decision.Accepted); Is("sekali saja", h.Update(false, unchecked(t0 + 216)), null);
+        h.Update(true, 1000); Is("ragu-ragu", h.Update(true, 1390), null); Is("dilepas sebelum penuh: tidak menjawab", h.Update(false, 1395), null);
+        h.Update(true, 2000); Is("tahan: tolak", h.Update(true, 2400), Decision.Rejected);
+        Is("masih ditahan: pertanyaan berikutnya aman", h.Update(true, 9000), null); Is("dilepas: bukan terima", h.Update(false, 9010), null);
 
         g = new FakeGame(0); g.Event(5); g.Frame(); g.Run(4900); g.Engine.CountdownPaused = true; g.Run(3000);
         Is("waktu berhenti selama tombol ditahan", g.Honor, 0); g.Engine.CountdownPaused = false; g.Run(300); Is("lalu lanjut", g.Honor, 10);

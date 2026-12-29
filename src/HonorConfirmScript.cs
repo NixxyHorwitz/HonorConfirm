@@ -25,13 +25,14 @@ namespace HonorConfirm
         // How long the game's prompts may stay away before the card spells out the buttons itself.
         private const int PromptGraceMs = 400;
 
-        // What D-pad left and right normally do. Switched off only while the question is up on a controller.
-        private static readonly uint[] DpadActions =
+        // What the camera button normally does, switched off while it answers a question. INPUT_FOCUS_CAM stays on, because
+        // the prompt uses it.
+        private static readonly uint[] CameraActions =
         {
-            GameHash.Of("INPUT_OPEN_SATCHEL_MENU"), GameHash.Of("INPUT_OPEN_SATCHEL_HORSE_MENU"), GameHash.Of("INPUT_QUICK_USE_ITEM"),
-            GameHash.Of("INPUT_SWITCH_FIRING_MODE"), GameHash.Of("INPUT_OPEN_JOURNAL"), GameHash.Of("INPUT_PLAYER_MENU"),
-            GameHash.Of("INPUT_SWITCH_SHOULDER"),
+            GameHash.Of("INPUT_NEXT_CAMERA"), GameHash.Of("INPUT_CINEMATIC_CAM"), GameHash.Of("INPUT_VEH_DUCK"),
         };
+        // The game changes the view on release or after a long hold, so it stays off until a little after the answer.
+        private const int CameraOffMs = 300;
 
         private readonly string folder = AppDomain.CurrentDomain.BaseDirectory;
         private readonly Config config;
@@ -50,6 +51,8 @@ namespace HonorConfirm
         private bool questionShown;
         private bool hintLogged;
         private int promptsSeenAt;
+        private bool cameraOff;
+        private int cameraUsedAt;
 
         public HonorConfirmScript()
         {
@@ -62,12 +65,13 @@ namespace HonorConfirm
             input = new HoldInput(config.HoldMs);
             var text = new GameText();
             canvas = new GameCanvas(text, config.GameFonts);
-            prompts = new GamePrompts(text, config.AcceptButton, config.RejectButton, config.HoldMs);
+            prompts = new GamePrompts(text, config.HoldMs);
 
             string version = GameFileVersion();
-            Log("HonorConfirm 2.0, game " + version + ", baik x" + Number(config.Engine.GoodMultiplier) + ", buruk x"
+            Log("HonorConfirm 2.0 beta 2, game " + version + ", baik x" + Number(config.Engine.GoodMultiplier) + ", buruk x"
                 + Number(config.Engine.BadMultiplier) + ", " + Number(config.Engine.ConfirmMs / 1000.0) + " detik, terima "
-                + config.AcceptButton.Label + ", tolak " + config.RejectButton.Label);
+                + config.AcceptButton.Label + ", tolak " + config.RejectButton.Label
+                + (config.AcceptButton == config.RejectButton ? " (ketuk/tahan)" : ""));
             if (version != SupportedVersion && !config.AllowOtherGameVersion)
             {
                 // Honor could live somewhere else in another build, and writing there could damage a save.
@@ -117,6 +121,7 @@ namespace HonorConfirm
             }
 
             RequestTextures();
+            KeepCameraOff(now);
             if (engine.Asking)
             {
                 if (!questionShown) StartQuestion(now);
@@ -151,9 +156,17 @@ namespace HonorConfirm
                 input.Reset();
                 return;
             }
-            if (controllerInUse) foreach (uint action in DpadActions) PAD.DISABLE_CONTROL_ACTION(0, action, false);
+            // A controller always uses the camera button. The other inputs mean something else there: Page Up is a trigger.
+            AnswerButton accept = controllerInUse ? AnswerButton.Camera : config.AcceptButton;
+            AnswerButton reject = controllerInUse ? AnswerButton.Camera : config.RejectButton;
+            if (accept == AnswerButton.Camera || reject == AnswerButton.Camera)
+            {
+                cameraOff = true;
+                cameraUsedAt = now;
+                KeepCameraOff(now);
+            }
 
-            Decision? answer = input.Update(IsDown(config.AcceptButton), IsDown(config.RejectButton), now);
+            Decision? answer = accept == reject ? input.Update(IsDown(accept), now) : input.Update(IsDown(accept), IsDown(reject), now);
             // The game's ring and our own clock run side by side. Whichever is done first counts, so an answer
             // still works if the game isn't showing its prompts.
             if (answer == null && input.Armed)
@@ -163,12 +176,20 @@ namespace HonorConfirm
             }
             if (answer == null)
             {
-                prompts.Show(input.Armed);
+                prompts.Show(accept, reject, input.Armed);
                 return;
             }
             input.Reset();
-            prompts.Show(false);
+            prompts.Show(accept, reject, false);
             if (answer == Decision.Accepted) engine.Accept(); else engine.Reject();
+        }
+
+        private void KeepCameraOff(int now)
+        {
+            if (!cameraOff) return;
+            if (IsDown(AnswerButton.Camera)) cameraUsedAt = now;
+            cameraOff = unchecked(now - cameraUsedAt) < CameraOffMs;
+            if (cameraOff) foreach (uint action in CameraActions) PAD.DISABLE_CONTROL_ACTION(0, action, false);
         }
 
         private bool IsDown(AnswerButton button)
@@ -184,7 +205,9 @@ namespace HonorConfirm
             if (unchecked(now - promptsSeenAt) < PromptGraceMs) return null;
             if (!hintLogged) Log("Prompt tombol dari game tidak tampil, memakai petunjuk di kartu.");
             hintLogged = true;
-            return "Tahan " + config.AcceptButton.Label + ": terima     Tahan " + config.RejectButton.Label + ": tolak";
+            if (!Game.IsUsingKeyboardAndMouse) return config.Controller ? "Ketuk View: terima     Tahan View: tolak" : null;
+            return (config.AcceptButton == config.RejectButton ? "Ketuk " : "Tahan ") + config.AcceptButton.Label + ": terima     Tahan "
+                + config.RejectButton.Label + ": tolak";
         }
 
         private void OnDecided(int raw, int applied, Decision decision, bool timedOut)

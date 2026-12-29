@@ -2,6 +2,18 @@
 
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/), penomoran mengikuti [SemVer](https://semver.org/lang/id/).
 
+## [2.0.0-beta.2] - belum dirilis
+
+Lolos semua tes logika. Di dalam game, menolak honor sudah terlihat berhasil. Menerima dengan ketukan belum.
+
+### Diubah
+- Jawaban sekarang memakai tombol kamera, <kbd>V</kbd> atau View di controller: ketuk untuk terima, tahan untuk tolak. Fungsi kameranya dimatikan selama pertanyaan tampil.
+- `AcceptKey` dan `RejectKey` boleh sama. Kalau beda, dua-duanya ditahan seperti sebelumnya.
+
+### Diperbaiki
+- D-pad kiri dan kanan bentrok dengan satchel, jurnal, granat, dan menu mod lain.
+- `PageUp` dan `PageDown` ikut terbaca dari LT dan RT di controller.
+
 ## [2.0.0-beta.1] - 2026-12-29
 
 Lolos semua tes logika, tetapi belum dicoba di dalam game. Karena itu statusnya masih beta.

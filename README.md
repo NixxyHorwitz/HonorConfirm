@@ -82,11 +82,13 @@ Main seperti biasa. Saat honor berubah, kartu muncul di bagian bawah layar.
 
 | Aksi | Keyboard | Controller |
 |---|---|---|
-| Terima | Tahan <kbd>→</kbd> | Tahan D-pad kanan |
-| Tolak | Tahan <kbd>←</kbd> | Tahan D-pad kiri |
+| Terima | Ketuk <kbd>V</kbd> | Ketuk View (Back) |
+| Tolak | Tahan <kbd>V</kbd> | Tahan View (Back) |
 | Diamkan | Diterima otomatis setelah 5 detik | Sama |
 
-Hitungan mundur berhenti selama tombol ditahan. Di controller, fungsi asli D-pad kiri dan kanan dimatikan selama pertanyaan tampil.
+Hitungan mundur berhenti selama tombol ditahan. Itu tombol ganti kamera. Fungsi kameranya dimatikan selama pertanyaan tampil.
+
+Di v2.0.0-beta.1 tombolnya masih panah atau D-pad kanan untuk terima dan kiri untuk tolak, dua-duanya ditahan.
 
 ## Pengaturan
 
@@ -98,16 +100,16 @@ Semua ada di `scripts\HonorConfirm.ini`. Perubahan berlaku setelah game dibuka u
 | `BadMultiplier` | `0.5` | Pengali honor buruk, 0–100 |
 | `ConfirmSeconds` | `5` | Waktu menjawab dalam detik, 0.5–60 |
 | `OnTimeout` | `Accept` | Kalau waktu habis: `Accept` atau `Reject` |
-| `AcceptKey` | `Right` | Tombol terima |
-| `RejectKey` | `Left` | Tombol tolak |
-| `HoldSeconds` | `0.4` | Lama tombol ditahan dalam detik, 0.1–3 |
+| `AcceptKey` | `V` | Tombol terima di keyboard |
+| `RejectKey` | `V` | Tombol tolak di keyboard |
+| `HoldSeconds` | `0.4` | Lama tombol ditahan dalam detik, 0.3–3 |
 | `Controller` | `1` | `0` untuk mematikan jawaban lewat controller |
 | `Sounds` | `1` | Efek suara |
 | `GameFonts` | `1` | Font asli RDR2 |
 | `HandleOtherMods` | `1` | Tahan juga honor yang ditulis mod lain |
 | `AllowOtherGameVersion` | `0` | Paksa jalan di versi game lain. Berisiko, lihat [Masalah umum](#masalah-umum) |
 
-Pilihan tombol: `Right`, `Left`, `Up`, `Down`, `PageUp`, `PageDown`, `Enter`, `Delete`. Hanya tombol ini yang disediakan karena RDR2 tidak memakainya saat jalan kaki, berkuda, atau naik kereta.
+Pilihan tombol: `V`, `Right`, `Left`, `Up`, `Down`, `PageUp`, `PageDown`, `Enter`, `Delete`. Kalau `AcceptKey` dan `RejectKey` sama, ketuk berarti terima dan tahan berarti tolak. Kalau beda, dua-duanya ditahan. Controller selalu memakai View.
 
 Hasil pengali dibulatkan menjauhi nol, jadi −5 menjadi −3 dan −1 tetap −1.
 

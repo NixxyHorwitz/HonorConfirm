@@ -12,8 +12,8 @@ namespace HonorConfirm
     public sealed class Config
     {
         public readonly EngineSettings Engine = new EngineSettings();
-        public AnswerButton AcceptButton = AnswerButton.Right;
-        public AnswerButton RejectButton = AnswerButton.Left;
+        public AnswerButton AcceptButton = AnswerButton.Camera;
+        public AnswerButton RejectButton = AnswerButton.Camera;
         public int HoldMs = 400;
         public bool Controller = true;
         public bool Sounds = true;
@@ -48,12 +48,8 @@ namespace HonorConfirm
                     Warnings.Add("Diabaikan di ini: " + name + "=" + value);
             }
 
-            if (AcceptButton == RejectButton)
-            {
-                Warnings.Add("Tombol terima dan tolak sama, kembali ke panah kanan/kiri.");
-                AcceptButton = AnswerButton.Right;
-                RejectButton = AnswerButton.Left;
-            }
+            // With one button for both, a tap has to end before the hold is complete.
+            if (AcceptButton == RejectButton || Controller) HoldMs = Math.Max(HoldMs, HoldInput.TapMs + 50);
         }
 
         private bool Apply(string name, string value)
