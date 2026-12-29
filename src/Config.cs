@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Windows.Forms;
 
 namespace HonorConfirm
 {
@@ -13,9 +12,12 @@ namespace HonorConfirm
     public sealed class Config
     {
         public readonly EngineSettings Engine = new EngineSettings();
-        public Keys AcceptKey = Keys.F5;
-        public Keys RejectKey = Keys.F6;
+        public AnswerButton AcceptButton = AnswerButton.Right;
+        public AnswerButton RejectButton = AnswerButton.Left;
+        public int HoldMs = 400;
         public bool Controller = true;
+        public bool Sounds = true;
+        public bool GameFonts = true;
         public bool AllowOtherGameVersion = false;
         public readonly List<string> Warnings = new List<string>();
 
@@ -46,11 +48,11 @@ namespace HonorConfirm
                     Warnings.Add("Diabaikan di ini: " + name + "=" + value);
             }
 
-            if (AcceptKey == RejectKey)
+            if (AcceptButton == RejectButton)
             {
-                Warnings.Add("Tombol terima dan tolak sama, kembali ke F5/F6.");
-                AcceptKey = Keys.F5;
-                RejectKey = Keys.F6;
+                Warnings.Add("Tombol terima dan tolak sama, kembali ke panah kanan/kiri.");
+                AcceptButton = AnswerButton.Right;
+                RejectButton = AnswerButton.Left;
             }
         }
 
@@ -58,7 +60,7 @@ namespace HonorConfirm
         {
             double number;
             bool flag;
-            Keys key;
+            AnswerButton button;
             switch (name)
             {
                 case "goodmultiplier":
@@ -73,6 +75,10 @@ namespace HonorConfirm
                     if (!TryNumber(value, 0.5, 60, out number)) return false;
                     Engine.ConfirmMs = (int)(number * 1000);
                     return true;
+                case "holdseconds":
+                    if (!TryNumber(value, 0.1, 3, out number)) return false;
+                    HoldMs = (int)(number * 1000);
+                    return true;
                 case "ontimeout":
                     if (value.Equals("accept", StringComparison.OrdinalIgnoreCase)) Engine.AcceptOnTimeout = true;
                     else if (value.Equals("reject", StringComparison.OrdinalIgnoreCase)) Engine.AcceptOnTimeout = false;
@@ -86,17 +92,25 @@ namespace HonorConfirm
                     if (!TryFlag(value, out flag)) return false;
                     Controller = flag;
                     return true;
+                case "sounds":
+                    if (!TryFlag(value, out flag)) return false;
+                    Sounds = flag;
+                    return true;
+                case "gamefonts":
+                    if (!TryFlag(value, out flag)) return false;
+                    GameFonts = flag;
+                    return true;
                 case "allowothergameversion":
                     if (!TryFlag(value, out flag)) return false;
                     AllowOtherGameVersion = flag;
                     return true;
                 case "acceptkey":
-                    if (!TryKey(value, out key)) return false;
-                    AcceptKey = key;
+                    if ((button = AnswerButton.Find(value)) == null) return false;
+                    AcceptButton = button;
                     return true;
                 case "rejectkey":
-                    if (!TryKey(value, out key)) return false;
-                    RejectKey = key;
+                    if ((button = AnswerButton.Find(value)) == null) return false;
+                    RejectButton = button;
                     return true;
             }
             return false;
@@ -112,15 +126,6 @@ namespace HonorConfirm
         {
             flag = value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase);
             return flag || value == "0" || value.Equals("false", StringComparison.OrdinalIgnoreCase);
-        }
-
-        private static bool TryKey(string value, out Keys key)
-        {
-            // Enum.TryParse also takes plain numbers, which would silently bind "5" to a mouse button.
-            int ignored;
-            key = Keys.None;
-            return !int.TryParse(value, out ignored) && Enum.TryParse(value, true, out key)
-                   && Enum.IsDefined(typeof(Keys), key) && key != Keys.None;
         }
     }
 }

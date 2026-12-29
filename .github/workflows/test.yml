@@ -1,0 +1,15 @@
+name: tes
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  logic:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tes logika honor
+        shell: powershell
+        run: .\build.ps1 -TestsOnly

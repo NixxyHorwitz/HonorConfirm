@@ -1,0 +1,30 @@
+name: Laporan bug / Bug report
+description: Ada yang tidak jalan / Something isn't working
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: Apa yang terjadi? / What happened?
+      description: Sebutkan juga kejadian di game yang memicunya. Screenshot sangat membantu.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Versi HonorConfirm / Mod version
+      placeholder: v2.0.0-beta.1
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Versi RDR2 / Game build
+      description: Klik kanan RDR2.exe > Properties > Details > File version
+      placeholder: 1.0.1491.50
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Isi scripts\HonorConfirm.log
+      render: text
+  - type: input
+    attributes:
+      label: Mod lain yang terpasang / Other mods installed

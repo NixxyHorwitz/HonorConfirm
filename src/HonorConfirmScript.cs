@@ -4,14 +4,13 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows.Forms;
 using RDR2;
 using RDR2.Native;
 
 namespace HonorConfirm
 {
-    /// <summary>Connects HonorEngine to the game: reads and writes honor, draws the question, takes the answer.</summary>
+    /// <summary>Connects HonorEngine to the game: reads and writes honor, shows the question, takes the answer.</summary>
     public unsafe class HonorConfirmScript : Script
     {
         private const string SupportedVersion = "1.0.1491.50";
@@ -21,20 +20,36 @@ namespace HonorConfirm
         private const int HonorGlobal = 40 + 11095 + 35;
         private const int FeaturesGlobal = 40 + 7857 + 1;
         private const int WideRangeBit = 1 << 6;
-        private const int ResultMs = 1800;
+        // The game plays its big honor sounds for anything above this.
+        private const int BigChange = 20;
+        // How long the game's prompts may stay away before the card spells out the buttons itself.
+        private const int PromptGraceMs = 400;
+
+        // What D-pad left and right normally do. Switched off only while the question is up on a controller.
+        private static readonly uint[] DpadActions =
+        {
+            GameHash.Of("INPUT_OPEN_SATCHEL_MENU"), GameHash.Of("INPUT_OPEN_SATCHEL_HORSE_MENU"), GameHash.Of("INPUT_QUICK_USE_ITEM"),
+            GameHash.Of("INPUT_SWITCH_FIRING_MODE"), GameHash.Of("INPUT_OPEN_JOURNAL"), GameHash.Of("INPUT_PLAYER_MENU"),
+            GameHash.Of("INPUT_SWITCH_SHOULDER"),
+        };
 
         private readonly string folder = AppDomain.CurrentDomain.BaseDirectory;
         private readonly Config config;
         private readonly HonorEngine engine;
+        private readonly HoldInput input;
+        private readonly HonorCard card = new HonorCard();
+        private readonly GameCanvas canvas;
+        private readonly GamePrompts prompts;
         private readonly HashSet<Keys> heldKeys = new HashSet<Keys>();
         private readonly uint honorStat = GameHash.Of("HONOR_CURRENT");
         private readonly uint positiveStat = GameHash.Of("HONOR_POSITIVE_TOTAL");
         private readonly uint negativeStat = GameHash.Of("HONOR_NEGATIVE_TOTAL");
 
         private bool disabled;
-        private string resultText;
-        private bool resultGood;
-        private int resultUntil;
+        private bool texturesRequested;
+        private bool questionShown;
+        private bool hintLogged;
+        private int promptsSeenAt;
 
         public HonorConfirmScript()
         {
@@ -44,10 +59,15 @@ namespace HonorConfirm
             foreach (string warning in config.Warnings) Log(warning);
             engine = new HonorEngine(config.Engine, WriteHonor, Log);
             engine.Decided += OnDecided;
+            input = new HoldInput(config.HoldMs);
+            var text = new GameText();
+            canvas = new GameCanvas(text, config.GameFonts);
+            prompts = new GamePrompts(text, config.AcceptButton, config.RejectButton, config.HoldMs);
 
             string version = GameFileVersion();
-            Log("HonorConfirm 1.0, game " + version + ", baik x" + Number(config.Engine.GoodMultiplier) + ", buruk x"
-                + Number(config.Engine.BadMultiplier) + ", terima " + config.AcceptKey + ", tolak " + config.RejectKey);
+            Log("HonorConfirm 2.0, game " + version + ", baik x" + Number(config.Engine.GoodMultiplier) + ", buruk x"
+                + Number(config.Engine.BadMultiplier) + ", " + Number(config.Engine.ConfirmMs / 1000.0) + " detik, terima "
+                + config.AcceptButton.Label + ", tolak " + config.RejectButton.Label);
             if (version != SupportedVersion && !config.AllowOtherGameVersion)
             {
                 // Honor could live somewhere else in another build, and writing there could damage a save.
@@ -59,13 +79,15 @@ namespace HonorConfirm
             Tick += OnTick;
             KeyDown += OnKeyDown;
             KeyUp += OnKeyUp;
+            Aborted += OnAborted;
         }
 
         private void OnTick(object sender, EventArgs e)
         {
             if (disabled) return;
 
-            var sample = new Sample { NowMs = Environment.TickCount, Loading = Game.IsLoading };
+            int now = Environment.TickCount;
+            var sample = new Sample { NowMs = now, Loading = Game.IsLoading };
             if (!sample.Loading)
             {
                 sample.Honor = Game.GetGlobalPtr(HonorGlobal).GetInt();
@@ -73,6 +95,7 @@ namespace HonorConfirm
                 {
                     Log("Mod dimatikan: nilai honor tidak masuk akal (" + sample.Honor + ").");
                     disabled = true;
+                    prompts.Remove();
                     return;
                 }
                 sample.Limit = (Game.GetGlobalPtr(FeaturesGlobal).GetInt() & WideRangeBit) != 0 ? 320 : 240;
@@ -81,54 +104,122 @@ namespace HonorConfirm
                 sample.Hold = Game.IsPaused || !Game.IsScreenFadedIn || Game.Player.Character.IsDead;
             }
 
+            engine.CountdownPaused = input.Holding;
             engine.Update(sample);
-            if (sample.Loading || sample.Hold) return;
 
+            if (sample.Loading) card.Hide();
+            if (sample.Loading || sample.Hold)
+            {
+                prompts.Remove();
+                input.Reset();
+                if (!engine.Asking) questionShown = false;
+                return;
+            }
+
+            RequestTextures();
             if (engine.Asking)
             {
-                ReadController();
-                if (engine.Asking) DrawQuestion();
+                if (!questionShown) StartQuestion(now);
+                TakeAnswer(now);
             }
-            if (!engine.Asking && resultText != null)
+            // An answer can leave another question waiting, which starts in the next frame.
+            if (!engine.Asking)
             {
-                if (unchecked(resultUntil - Environment.TickCount) > 0) DrawResult();
-                else resultText = null;
+                questionShown = false;
+                prompts.Remove();
             }
+            card.Draw(canvas, now, engine.TimeLeft, engine.Waiting, questionShown ? Hint(now) : null);
         }
 
-        private void OnKeyDown(object sender, KeyEventArgs e)
+        private void StartQuestion(int now)
         {
-            // Holding a key repeats it. Only the first press counts, or it would answer the next question too.
-            if (!heldKeys.Add(e.KeyCode) || disabled || Game.IsPaused) return;
-            if (e.KeyCode == config.AcceptKey) engine.Accept();
-            else if (e.KeyCode == config.RejectKey) engine.Reject();
+            int raw = engine.CurrentRaw;
+            card.Ask(raw, engine.CurrentScaled, raw > 0 ? config.Engine.GoodMultiplier : config.Engine.BadMultiplier,
+                engine.Honor, engine.HonorIfAccepted, now);
+            questionShown = true;
+            promptsSeenAt = now;
+            input.Reset();
+            Play("show_info", "Study_Sounds");
         }
 
-        private void OnKeyUp(object sender, KeyEventArgs e)
+        private void TakeAnswer(int now)
         {
-            heldKeys.Remove(e.KeyCode);
+            bool controllerInUse = !Game.IsUsingKeyboardAndMouse;
+            if (controllerInUse && !config.Controller)
+            {
+                prompts.Remove();
+                input.Reset();
+                return;
+            }
+            if (controllerInUse) foreach (uint action in DpadActions) PAD.DISABLE_CONTROL_ACTION(0, action, false);
+
+            Decision? answer = input.Update(IsDown(config.AcceptButton), IsDown(config.RejectButton), now);
+            // The game's ring and our own clock run side by side. Whichever is done first counts, so an answer
+            // still works if the game isn't showing its prompts.
+            if (answer == null && input.Armed)
+            {
+                if (prompts.AcceptCompleted) answer = Decision.Accepted;
+                else if (prompts.RejectCompleted) answer = Decision.Rejected;
+            }
+            if (answer == null)
+            {
+                prompts.Show(input.Armed);
+                return;
+            }
+            input.Reset();
+            prompts.Show(false);
+            if (answer == Decision.Accepted) engine.Accept(); else engine.Reject();
         }
 
-        private void ReadController()
+        private bool IsDown(AnswerButton button)
         {
-            if (!config.Controller || Game.IsUsingKeyboardAndMouse) return;
-            if (Pressed(eInputType.FrontendRight)) engine.Accept();
-            else if (Pressed(eInputType.FrontendLeft)) engine.Reject();
+            // Alt-tabbing away swallows the key-up, so check that the key really still is down.
+            if (heldKeys.Contains(button.Key) && GetAsyncKeyState(button.Key) >= 0) heldKeys.Remove(button.Key);
+            return heldKeys.Contains(button.Key) || PAD.IS_CONTROL_PRESSED(0, button.Input) || PAD.IS_DISABLED_CONTROL_PRESSED(0, button.Input);
         }
 
-        private static bool Pressed(eInputType input)
+        private string Hint(int now)
         {
-            return Game.IsControlJustPressed(input) || Game.IsDisabledControlJustPressed(input);
+            if (prompts.Active) promptsSeenAt = now;
+            if (unchecked(now - promptsSeenAt) < PromptGraceMs) return null;
+            if (!hintLogged) Log("Prompt tombol dari game tidak tampil, memakai petunjuk di kartu.");
+            hintLogged = true;
+            return "Tahan " + config.AcceptButton.Label + ": terima     Tahan " + config.RejectButton.Label + ": tolak";
         }
 
         private void OnDecided(int raw, int applied, Decision decision, bool timedOut)
         {
-            resultGood = raw > 0;
-            resultText = decision == Decision.Accepted
-                ? "Honor " + HonorEngine.Signed(applied) + (timedOut ? " diterima otomatis" : " diterima")
-                : "Honor " + HonorEngine.Signed(raw) + (timedOut ? " ditolak otomatis" : " ditolak");
-            resultUntil = unchecked(Environment.TickCount + ResultMs);
+            bool accepted = decision == Decision.Accepted;
+            card.Answer(accepted, applied, Environment.TickCount);
+            questionShown = false;
+            input.Reset();
+            if (!accepted) Play("BACK", "HUD_SHOP_SOUNDSET");
+            else Play((raw > 0 ? "Honor_Increase_" : "Honor_Decrease_") + (Math.Abs(applied) > BigChange ? "Big" : "Small"), "Honor_Display_Sounds");
         }
+
+        private void Play(string sound, string soundset)
+        {
+            if (config.Sounds) AUDIO.PLAY_SOUND_FRONTEND(sound, soundset, true, 0);
+        }
+
+        private void RequestTextures()
+        {
+            if (texturesRequested) return;
+            texturesRequested = true;
+            foreach (string dict in GameCanvas.Request(HonorCard.TextureDicts)) Log("Tekstur " + dict + " tidak ada di game ini.");
+        }
+
+        private void OnKeyDown(object sender, KeyEventArgs e) { heldKeys.Add(e.KeyCode); }
+        private void OnKeyUp(object sender, KeyEventArgs e) { heldKeys.Remove(e.KeyCode); }
+
+        private void OnAborted(object sender, EventArgs e)
+        {
+            // Prompts belong to the game, so a reload (Insert) would leave them on screen.
+            try { prompts.Remove(); } catch (Exception) { }
+        }
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(Keys key);
 
         // ---- Game data ----
 
@@ -155,88 +246,6 @@ namespace HonorConfirm
         {
             try { return Process.GetCurrentProcess().MainModule.FileVersionInfo.FileVersion; }
             catch (Exception) { return "?"; }
-        }
-
-        // ---- Drawing ----
-
-        private void DrawQuestion()
-        {
-            const float x = 0.5f, y = 0.80f, width = 0.27f, height = 0.105f, left = x - width / 2 + 0.012f;
-            int raw = engine.CurrentRaw;
-            bool good = raw > 0;
-            double multiplier = good ? config.Engine.GoodMultiplier : config.Engine.BadMultiplier;
-            int r, g, b;
-            ToneColor(good, out r, out g, out b);
-
-            Box(x, y, width, height, 12, 10, 8, 205);
-            Box(x, y - height / 2, width, 0.003f, r, g, b, 255);
-
-            Write((good ? "Honor baik" : "Honor buruk") + (engine.Waiting > 0 ? "   (" + engine.Waiting + " lagi menunggu)" : ""),
-                left, y - 0.045f, 0.32f, 215, 205, 185);
-            Write(HonorEngine.Signed(raw) + "  x" + Number(multiplier) + "  =  " + HonorEngine.Signed(engine.CurrentScaled),
-                left, y - 0.022f, 0.46f, r, g, b);
-            Write(Hints(), left, y + 0.014f, 0.32f, 255, 255, 255);
-
-            float bar = (width - 0.024f) * engine.TimeLeft;
-            Box(left + bar / 2, y + height / 2 - 0.007f, bar, 0.004f, r, g, b, 230);
-        }
-
-        private string Hints()
-        {
-            if (config.Controller && !Game.IsUsingKeyboardAndMouse) return "[D-pad kanan] Terima     [D-pad kiri] Tolak";
-            return "[" + config.AcceptKey + "] Terima     [" + config.RejectKey + "] Tolak";
-        }
-
-        private void DrawResult()
-        {
-            int r, g, b;
-            ToneColor(resultGood, out r, out g, out b);
-            Box(0.5f, 0.80f, 0.27f, 0.045f, 12, 10, 8, 190);
-            Write(resultText, 0.5f - 0.27f / 2 + 0.012f, 0.80f - 0.013f, 0.36f, r, g, b);
-        }
-
-        private static void ToneColor(bool good, out int r, out int g, out int b)
-        {
-            r = good ? 150 : 220;
-            g = good ? 200 : 85;
-            b = good ? 130 : 70;
-        }
-
-        private static void Box(float x, float y, float width, float height, int r, int g, int b, int a)
-        {
-            GRAPHICS.DRAW_RECT(x, y, width, height, r, g, b, a, false, false);
-        }
-
-        // The text natives in the .NET API stopped working in build 1436, so these are the replacements.
-        private const ulong VarString = 0xFA925AC00EB830B9;
-        private const ulong BgSetTextScale = 0xA1253A3C870B6843;
-        private const ulong BgSetTextColor = 0x16FA5CE47F184F1E;
-        private const ulong BgDisplayText = 0x16794E044C9EFB58;
-
-        // The game reads text when it renders the frame, after the call has returned, so the memory has to stay valid.
-        // There are only a few different texts, so they're simply kept.
-        private readonly Dictionary<string, IntPtr> texts = new Dictionary<string, IntPtr>();
-
-        private void Write(string text, float x, float y, float scale, int r, int g, int b)
-        {
-            // Pass pointers, never ulong: InputArgument has no ulong conversion, so C# would quietly go through float.
-            ulong* literal = (ulong*)TextPointer("LITERAL_STRING");
-            ulong* content = (ulong*)TextPointer(text);
-            ulong* message = (ulong*)Function.Call<ulong>(VarString, 10, literal, content);
-            Function.Call(BgSetTextScale, scale, scale);
-            Function.Call(BgSetTextColor, r, g, b, 255);
-            Function.Call(BgDisplayText, message, x, y);
-        }
-
-        private IntPtr TextPointer(string text)
-        {
-            IntPtr pointer;
-            if (texts.TryGetValue(text, out pointer)) return pointer;
-            byte[] bytes = Encoding.UTF8.GetBytes(text + "\0");
-            pointer = Marshal.AllocHGlobal(bytes.Length);
-            Marshal.Copy(bytes, 0, pointer, bytes.Length);
-            texts[text] = pointer;
-            return pointer;
         }
 
         // ---- Misc ----

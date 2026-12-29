@@ -21,7 +21,7 @@ namespace HonorConfirm
     {
         public double GoodMultiplier = 2.0;
         public double BadMultiplier = 0.5;
-        public int ConfirmMs = 3000;
+        public int ConfirmMs = 5000;
         public bool AcceptOnTimeout = true;
         public bool HandleOtherMods = true;
     }
@@ -72,6 +72,11 @@ namespace HonorConfirm
         public int Waiting { get { return Math.Max(0, queue.Count - 1); } }
         public int CurrentRaw { get { return queue.Count > 0 ? queue[0] : 0; } }
         public int CurrentScaled { get { return Scale(CurrentRaw); } }
+        public int Honor { get { return honor; } }
+        /// <summary>What honor becomes if the current question is accepted.</summary>
+        public int HonorIfAccepted { get { return Target(CurrentRaw); } }
+        /// <summary>Set while a button is being held, so time can't run out halfway through an answer.</summary>
+        public bool CountdownPaused { get; set; }
         public float TimeLeft
         {
             get { return Math.Max(0f, 1f - (float)elapsed / Math.Max(1, settings.ConfirmMs)); }
@@ -120,7 +125,7 @@ namespace HonorConfirm
 
             if (wasAsking)
             {
-                elapsed += Math.Max(0, passed);
+                if (!CountdownPaused) elapsed += Math.Max(0, passed);
                 if (elapsed >= settings.ConfirmMs)
                     Decide(settings.AcceptOnTimeout ? Decision.Accepted : Decision.Rejected, true);
             }
@@ -193,6 +198,13 @@ namespace HonorConfirm
             if (queue.Count == 1) elapsed = 0;
         }
 
+        private int Target(int raw)
+        {
+            int target = honor + Scale(raw);
+            // Never past the game's limit, but don't pull honor back if it's already beyond it.
+            return raw > 0 ? Math.Min(target, Math.Max(limit, honor)) : Math.Max(target, Math.Min(-limit, honor));
+        }
+
         private void Decide(Decision decision, bool timedOut)
         {
             int raw = queue[0];
@@ -202,9 +214,7 @@ namespace HonorConfirm
             int applied = 0;
             if (decision == Decision.Accepted)
             {
-                int target = honor + Scale(raw);
-                // Never past the game's limit, but don't pull honor back if it's already beyond it.
-                target = raw > 0 ? Math.Min(target, Math.Max(limit, honor)) : Math.Max(target, Math.Min(-limit, honor));
+                int target = Target(raw);
                 applied = target - honor;
                 honor = target;
                 writeHonor(honor);
